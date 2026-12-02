@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from conservault import codec
-from conservault.collections import accessions, condition, permissions, staff, transfers, tray
+from conservault.collections import accessions, condition, permissions, sanitization, staff, transfers, tray
 from conservault.files import describe
 from conservault.files.vault import Vault
 from conservault.registry import Registry
@@ -66,12 +66,53 @@ class Lab(unittest.TestCase):
         return tray.put(self.registry, self.vault, actor, draft, statement or self.statement(), self.input, now)
 
     def request(self, identifier="lesson-pack", *, paths=None, number=1, audience="classroom", actor=RESTORER,
-                now=START, until=START+1000, item=ITEM):
+                now=START, until=START+1000, item=ITEM, clear=True):
+        chosen_paths = paths if paths is not None else ["preview/shape.xyz"]
+        if audience == "classroom" and clear:
+            rows = {row["path"]: row for row in self.rev(number, item)["materials"]}
+            for preview in chosen_paths:
+                if rows[preview]["classification"] != "preview":
+                    continue
+                def lookup(desk):
+                    return sanitization.approved_case(desk, item, number, preview, rows[preview]["digest"])
+                if self.cmd(lookup, writable=False) is None:
+                    self.sanitize(preview, preview.replace("/", "-").replace(".", "-") + "-case",
+                                  number=number, actor=actor, now=now)
         raw = {
             "packet": identifier, "item": item, "revision": number, "audience": audience,
-            "paths": paths if paths is not None else ["preview/shape.xyz"], "label": "本地教学", "until": until,
+            "paths": chosen_paths, "label": "本地教学", "until": until,
         }
         return self.cmd(permissions.initiate, actor, raw, now=now)
+
+    def fragment(self, *, source="scan/handle.dat", number=1, actor=RESTORER,
+                 range_start=None, range_end=None, now=START):
+        raw = {"item": ITEM, "revision": number, "source": source}
+        if range_start is not None:
+            raw["range_start"] = range_start
+            raw["range_end"] = range_end
+        result = sanitization.register_fragment(self.registry, self.vault, actor, raw, now)
+        return result["digest"]
+
+    def sanitize(self, preview="preview/shape.xyz", case="shape-clearance", *, number=1,
+                 actor=RESTORER, reviewer=REVIEWER, included=None, excluded=None, now=START,
+                 basis="去除仅保管来源信息后可用于教学"):
+        included = included if included is not None else []
+        if excluded is None:
+            excluded = [self.fragment(number=number, now=now, actor=actor)]
+        refs = [{"fragment": digest, "included": True} for digest in included]
+        refs += [{"fragment": digest, "included": False} for digest in excluded]
+        raw = {
+            "case": case, "item": ITEM, "revision": number, "preview": preview, "basis": basis,
+            "treatments": [{"action": "exclude", "target": "保管来源与内部路径", "note": "课堂件不含来源记录"}],
+            "fragments": refs,
+        }
+        registered = sanitization.register_case(self.registry, self.vault, actor, raw, now)
+        reviewed = sanitization.review_case(self.registry, self.vault, reviewer, case, None, now+1)
+        return registered, reviewed
+
+    def fragment_digest(self, source="scan/handle.dat", *, number=1):
+        row = next(item for item in self.rev(number)["materials"] if item["path"] == source)
+        return row["digest"]
 
     def approve(self, packet="lesson-pack", actor=REVIEWER, now=START):
         return self.cmd(permissions.approve, actor, packet, now=now)

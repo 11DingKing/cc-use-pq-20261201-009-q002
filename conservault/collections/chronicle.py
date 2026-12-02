@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from .. import codec as c
 from ..files import manifest, packaging
-from . import accessions, permissions, staff, transfers
+from . import accessions, permissions, sanitization, staff, transfers
 
 
 def audit_feed(desk, actor, *, after, through, limit, subject, action):
@@ -69,10 +69,27 @@ def trace_preview(desk, actor, item, revision, path):
         "SELECT item,revision,path,classification FROM material WHERE digest=? AND classification<>'preview' "
         "ORDER BY item,revision,path LIMIT 21", (current["digest"],),
     )
+    cases = desk.list(
+        "SELECT id,state,submitted_by,submitted_at,reviewed_by,reviewed_at,fingerprint "
+        "FROM sanitization_case WHERE item=? AND revision=? AND preview_path=? ORDER BY id",
+        (item, revision, path),
+    )
+    case_notes = []
+    for case in cases:
+        scope = desk.list(
+            "SELECT s.fragment,s.included,f.protection,f.source_path,f.range_start,f.range_end "
+            "FROM sanitization_scope s JOIN source_fragment f ON f.digest=s.fragment "
+            "WHERE s.case_id=? ORDER BY s.fragment", (case["id"],),
+        )
+        case_notes.append({**dict(case), "scope": [dict(row) for row in scope]})
     return {
         "item": item, "revision": revision, "preview": current, "source": source,
         "restricted_aliases": [dict(row) for row in related[:20]], "more_aliases": len(related) > 20,
         "eligible_by_classification": not (current["restricted"] or current["held"]),
+        "sanitization_cases": case_notes,
+        "classroom_ready": sanitization.approved_case(desk, item, revision, path, current["digest"]) is not None
+        and not sanitization.protected_in_scope(
+            desk, sanitization.approved_case(desk, item, revision, path, current["digest"])["id"]),
     }
 
 

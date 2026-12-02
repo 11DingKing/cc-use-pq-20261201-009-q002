@@ -56,6 +56,31 @@ class Acceptance:
         self.run("manifest", ITEM, 1)
         return described
 
+    def clearance(self):
+        fragment_form = self.form("fragment.json", {
+            "item": ITEM, "revision": 1, "source": "scan/handle.dat",
+        })
+        fragment = self.run("fragment-register", "--input", fragment_form, actor=RESTORER)
+        case_form = self.form("sanitization.json", {
+            "case": "shape-clearance", "item": ITEM, "revision": 1, "preview": "preview/shape.xyz",
+            "basis": "去除仅保管来源信息后用于课堂",
+            "treatments": [{"action": "exclude", "target": "保管来源与内部路径",
+                            "note": "课堂件不含来源记录与原件路径"}],
+            "fragments": [{"fragment": fragment["digest"], "included": False}],
+        })
+        registered = self.run("sanitization-register", "--input", case_form, actor=RESTORER)
+        affirm(registered["checks"]["fragments"][0]["evidence"] == "excluded_bytes_absent",
+               "净化登记没有实测来源片段是否排除")
+        self.run("sanitization-review", "shape-clearance", actor=REVIEWER)
+        # 未办理净化的预览不能进入课堂申请
+        bad = self.form("bad-request.json", {
+            "packet": "blocked", "item": ITEM, "revision": 1, "audience": "classroom",
+            "paths": ["preview/intro.txt"], "label": "x", "until": int(time.time())+500,
+        })
+        stopped = self.run("packet-request", "--input", bad, actor=RESTORER, success=False)
+        affirm(stopped["error"]["code"] == "sanitization_unverified", "未净化预览竟能进入课堂申请")
+        return fragment["digest"]
+
     def release(self):
         record = {
             "packet": "classroom-december", "item": ITEM, "revision": 1, "audience": "classroom",
@@ -68,6 +93,18 @@ class Acceptance:
         self.run("packet-review", record["packet"], actor=REVIEWER)
         self.run("export-queue", record["packet"], "delivery-one", actor=RESTORER)
         return self.run("export-prepare", "delivery-one", actor=RESTORER)
+
+    def fragment_protection_drill(self, fragment):
+        # 已排除片段追加保护：登记在案但不阻塞该预览，可发清单仍可追溯
+        self.run("fragment-protect", fragment, "来源归属追加核对", actor=REVIEWER)
+        listing = self.run("release-list", "--item", ITEM, actor=CURATOR)
+        shape = next(row for row in listing["releases"] if row["path"] == "preview/shape.xyz")
+        affirm(shape["releasable"] and shape["case"] == "shape-clearance", "已批准净化预览被错误暂停")
+        self.run("fragment-release", fragment, "归属核对完成", actor=CURATOR)
+        trace = self.run("preview-source", ITEM, 1, "preview/shape.xyz", actor=REVIEWER)
+        affirm(trace["classroom_ready"] and trace["sanitization_cases"][0]["id"] == "shape-clearance",
+               "来源追查没有保留净化案卷依据")
+        return True
 
     def protect_and_retry(self, document, issue):
         marker = next(row["digest"] for row in document["files"] if row["path"]=="preview/shape.xyz")
@@ -89,9 +126,14 @@ class Acceptance:
         stored = self.run("backup-index", "--output", self.courier/"catalog-copy.sqlite")
         checked_archive = self.step("verify-index", "--source", self.courier/"catalog-copy.sqlite",
                                     "--sha256", stored["sha256"])
+        with zipfile.ZipFile(detached) as package:
+            catalog = package.read("catalog.json").decode("utf-8")
+            affirm("scan/handle.dat" not in catalog and "sanitization" not in catalog
+                   and "fragment" not in catalog, "课堂包索引带出了受限来源或净化记录")
         return {
             "sealed_revision": 1, "classroom_scope_verified": True, "quarantine_stopped_handoff": True,
             "handoff_replayed": repeated["replayed"], "versions_in_backup": checked_archive["counts"]["revision"],
+            "sanitization_cases_in_backup": checked_archive["counts"]["sanitization_case"],
         }
 
 
@@ -99,5 +141,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         work = Acceptance(Path(folder).resolve())
         rows = work.setup()
+        fragment = work.clearance()
         package = work.release()
-        print(json.dumps(work.protect_and_retry(rows, package), ensure_ascii=False))
+        result = work.protect_and_retry(rows, package)
+        result["fragment_protection_drill"] = work.fragment_protection_drill(fragment)
+        print(json.dumps(result, ensure_ascii=False))

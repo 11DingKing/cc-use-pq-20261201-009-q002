@@ -10,7 +10,7 @@ from pathlib import Path
 from . import codec as c
 from .files import safeio
 
-VERSION = 902
+VERSION = 903
 DB = "catalog.sqlite"
 
 

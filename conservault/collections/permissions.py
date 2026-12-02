@@ -3,7 +3,7 @@ from __future__ import annotations
 from .. import codec as c
 from ..files import safeio
 from ..registry import audit
-from . import accessions, staff
+from . import accessions, sanitization, staff
 
 MAX_WINDOW = 30 * 86_400
 
@@ -26,8 +26,10 @@ def selection(desk, item, revision, paths, audience):
             raise c.Error("material_missing", "所选材料不属于封存版本", path=path)
         if row["held"]:
             raise c.Error("blob_held", "选择范围含需要先处理的隔离材料", path=path, digest=row["digest"])
-        if audience == "classroom" and (row["classification"] != "preview" or row["restricted"]):
-            raise c.Error("restricted_material", "合成课堂包只能使用未受限的预览", path=path)
+        if audience == "classroom":
+            if row["classification"] != "preview" or row["restricted"]:
+                raise c.Error("restricted_material", "合成课堂包只能使用未受限的预览", path=path)
+            sanitization.classroom_entitlement(desk, row["item"], row["revision"], path, row["digest"])
         result.append({key: row[key] for key in ("path", "length", "digest", "display", "classification", "derived_from")})
     return result
 

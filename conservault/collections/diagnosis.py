@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .. import codec as c
-from . import accessions, permissions, staff, transfers
+from . import accessions, permissions, sanitization, staff, transfers
 
 
 def packet_state(desk, actor, code):
@@ -23,13 +23,27 @@ def packet_state(desk, actor, code):
         current = staff.profile(desk, name)
         if not current["enabled"] or (role == "reviewer" and current["role"] == "restorer"):
             reasons.append({"code": "role_unavailable", "role": role})
+    sanitization_basis = []
     for selected in c.decode(row["selection"]):
         info = desk.row("SELECT held,restricted FROM blob WHERE digest=?", (selected["digest"],))
         if info["held"]:
             reasons.append({"code": "blob_held", "path": selected["path"]})
-        if row["audience"] == "classroom" and info["restricted"]:
-            reasons.append({"code": "restricted_material", "path": selected["path"]})
-    return {"id": code, "item": row["item"], "state": row["state"], "effective": not reasons, "reasons": reasons}
+        if row["audience"] == "classroom":
+            if info["restricted"]:
+                reasons.append({"code": "restricted_material", "path": selected["path"]})
+            case = sanitization.approved_case(desk, row["item"], row["revision"],
+                                              selected["path"], selected["digest"])
+            if case is None:
+                reasons.append({"code": "sanitization_unverified", "path": selected["path"]})
+            else:
+                blocked = sanitization.protected_in_scope(desk, case["id"])
+                sanitization_basis.append({"path": selected["path"], "case": case["id"],
+                                           "protected_fragments": [item["digest"] for item in blocked]})
+                if blocked:
+                    reasons.append({"code": "fragment_protected", "path": selected["path"],
+                                    "fragments": [item["digest"] for item in blocked]})
+    return {"id": code, "item": row["item"], "state": row["state"], "effective": not reasons,
+            "reasons": reasons, "sanitization_basis": sanitization_basis}
 
 
 def export_state(desk, vault, actor, code):

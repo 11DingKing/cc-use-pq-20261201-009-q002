@@ -93,3 +93,40 @@ CREATE TABLE IF NOT EXISTS scrub_member (
   length INTEGER NOT NULL, verdict TEXT CHECK(verdict IN ('verified','unhealthy','held')),
   inspected INTEGER, condition INTEGER REFERENCES condition(id), PRIMARY KEY(run,digest)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS source_fragment (
+  digest TEXT PRIMARY KEY,
+  item TEXT NOT NULL, revision INTEGER NOT NULL, source_path TEXT NOT NULL,
+  source_length INTEGER NOT NULL,
+  range_start INTEGER, range_end INTEGER, length INTEGER NOT NULL,
+  registered_by TEXT NOT NULL REFERENCES staff(name), registered_at INTEGER NOT NULL,
+  protection TEXT NOT NULL CHECK(protection IN ('open','protected')),
+  FOREIGN KEY(item,revision,source_path) REFERENCES material(item,revision,path),
+  CHECK((range_start IS NULL) = (range_end IS NULL)),
+  CHECK(range_start IS NULL OR (range_start >= 0 AND range_end > range_start AND range_end <= source_length))
+) STRICT;
+CREATE TABLE IF NOT EXISTS sanitization_case (
+  id TEXT PRIMARY KEY,
+  item TEXT NOT NULL, revision INTEGER NOT NULL,
+  preview_path TEXT NOT NULL, preview_digest TEXT NOT NULL REFERENCES blob(digest),
+  submitted_by TEXT NOT NULL REFERENCES staff(name), submitted_at INTEGER NOT NULL,
+  reviewed_by TEXT REFERENCES staff(name), reviewed_at INTEGER,
+  treatment TEXT NOT NULL, checks TEXT NOT NULL, fingerprint TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected')),
+  reject_reason TEXT,
+  FOREIGN KEY(item,revision,preview_path) REFERENCES material(item,revision,path),
+  CHECK(reviewed_by IS NULL OR reviewed_by <> submitted_by)
+) STRICT;
+CREATE TABLE IF NOT EXISTS sanitization_scope (
+  case_id TEXT NOT NULL REFERENCES sanitization_case(id),
+  fragment TEXT NOT NULL REFERENCES source_fragment(digest),
+  included INTEGER NOT NULL CHECK(included IN (0,1)),
+  PRIMARY KEY(case_id,fragment)
+) STRICT;
+CREATE INDEX IF NOT EXISTS scope_by_fragment ON sanitization_scope(fragment,case_id);
+CREATE INDEX IF NOT EXISTS cases_by_preview ON sanitization_case(preview_digest,state);
+CREATE TABLE IF NOT EXISTS fragment_event (
+  id INTEGER PRIMARY KEY, fragment TEXT NOT NULL REFERENCES source_fragment(digest),
+  kind TEXT NOT NULL CHECK(kind IN ('protected','released')),
+  reason TEXT NOT NULL, actor TEXT NOT NULL REFERENCES staff(name), tick INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS fragment_events ON fragment_event(fragment,id);

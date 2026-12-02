@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import codec as c
 from .collections import accessions, chronicle, condition, diagnosis, exposure, handoff, permissions, reclaim
-from .collections import reconcile, scrub, staff, transfers, tray
+from .collections import reconcile, sanitization, scrub, staff, transfers, tray
 from .files import checkpoint, compare_index, custody, describe, safeio
 from .files.vault import PACKET_LIMIT, Vault
 from .registry import Registry
@@ -177,6 +177,35 @@ ACTIONS = {
     "scrub-status": Action(lambda t, v, a: scrub.results(t, a.actor, a.code, a.after or "", a.limit, a.verdict),
                            (CODE, NEXT_DIGEST, LIM, Flag("--verdict", choices=("verified", "held", "unhealthy"))),
                            "查看检查覆盖及历史判定"),
+    "fragment-register": Action(lambda r, v, a, n: sanitization.register_fragment(
+                                    r, v, a.actor, payload(a.input), n),
+                                (FORM,), "登记并实测来源片段范围", "external"),
+    "fragment-list": Action(lambda t, v, a: sanitization.list_fragments(t, a.actor, after=a.after or "",
+                                                                        limit=a.limit, state=a.state),
+                            (NEXT_DIGEST, LIM,
+                             Flag("--state", choices=("open", "protected"))), "查看来源片段及保护状态"),
+    "fragment-protect": Action(lambda t, v, a: sanitization.protect_fragment(t, a.actor, a.digest, a.reason),
+                               (HASH, REASON), "单独收回或保护一个来源片段", "write"),
+    "fragment-release": Action(lambda t, v, a: sanitization.release_fragment(t, a.actor, a.digest, a.reason),
+                               (HASH, REASON), "由另一有权人员核对后解除片段保护", "write"),
+    "fragment-impact": Action(lambda t, v, a: sanitization.impact(t, a.digest, a.actor),
+                              (HASH,), "查看片段保护影响的净化案卷与课堂交付"),
+    "sanitization-register": Action(lambda r, v, a, n: sanitization.register_case(
+                                        r, v, a.actor, payload(a.input), n),
+                                    (FORM,), "登记净化案卷：来源范围、净化措施并实测核验", "external"),
+    "sanitization-review": Action(lambda r, v, a, n: sanitization.review_case(
+                                      r, v, a.actor, a.code, a.reject, n),
+                                  (CODE, Flag("--reject", type=NOTE)), "独立复核净化案卷", "external"),    "sanitization-list": Action(lambda t, v, a: sanitization.list_cases(t, a.actor, item=a.item,
+                                                                        state=a.state, after=a.after or "",
+                                                                        limit=a.limit),
+                                (AT, NEXT_CODE, LIM,
+                                 Flag("--state", choices=("pending", "approved", "rejected"))),
+                                "查看净化案卷办理历史"),
+    "sanitization-show": Action(lambda t, v, a: sanitization.show_case(t, a.actor, a.code),
+                                (CODE,), "查看案卷的来源范围、净化措施和核验依据"),
+    "release-list": Action(lambda t, v, a: sanitization.release_list(t, a.actor, item=a.item,
+                                                                     after=a.after, limit=a.limit),
+                           (AT, AFTER, LIM), "查看当前可发课堂预览及阻塞原因"),
     "reconcile-list": Action(lambda t, v, a: reconcile.inspect(t, v, a.actor, after=a.after or "", limit=a.limit),
                              (NEXT_CODE, LIM), "比较索引和实际保管区"),
     "reconcile-export": Action(lambda t, v, a: reconcile.settle(t, v, a.actor, a.code),

@@ -4,7 +4,7 @@ from .. import codec as c
 from ..registry import audit
 from . import permissions, staff, transfers
 
-TEMPORARY_BLOCK = {"item_frozen", "blob_held"}
+TEMPORARY_BLOCK = {"item_frozen", "blob_held", "fragment_protected"}
 PERMANENT_BLOCK = {"restricted_material", "selection_changed", "packet_expired", "invalid_state",
                    "approval_lost", "staff_disabled"}
 
